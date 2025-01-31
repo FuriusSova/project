@@ -50,6 +50,8 @@ train_dataset =  # train dataset
 test_dataset = # test dataset
 val_dataset = # validation dataset
 
+batch_size = 32
+
 train_loader = DataLoader(train_dataset, batch_size=2, shuffle=True)
 test_loader = DataLoader(test_dataset, batch_size=2, shuffle=False)
 val_loader = DataLoader(test_dataset, batch_size=2, shuffle=False)
