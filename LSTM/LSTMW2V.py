@@ -9,14 +9,14 @@ from sklearn.preprocessing import LabelEncoder
 
 # Custom dataset class
 class SpeechDataset(Dataset):
-    def __init__(self, prompts, labels, word2vec_model, max_len=50):
-        self.prompts = prompts
+    def __init__(self, text, labels, word2vec_model, max_len=161):
+        self.text = text
         self.labels = labels
         self.word2vec = word2vec_model
         self.max_len = max_len
 
     def __len__(self):
-        return len(self.prompts)
+        return len(self.text)
 
     def embed_sentence(self, sentence):
         words = sentence.split()
@@ -28,25 +28,30 @@ class SpeechDataset(Dataset):
         return np.array(embeddings)
 
     def __getitem__(self, idx):
-        prompt_emb = self.embed_sentence(self.prompts[idx])
+        prompt_emb = self.embed_sentence(self.text[idx])
         return torch.tensor(prompt_emb, dtype=torch.float32), torch.tensor(self.labels[idx], dtype=torch.long)
 
 # LSTM Model
 class LSTMModel(nn.Module):
-    def __init__(self, embedding_dim=300, hidden_dim=128, output_dim=6, num_layers=2, dropout=0.5):
+    def __init__(self, embedding_dim=300, hidden_dims=[75, 25, 25, 20, 6], output_dim=6, dropout=0.5):
         super(LSTMModel, self).__init__()
-        self.lstm = nn.LSTM(input_size=embedding_dim, hidden_size=hidden_dim, num_layers=num_layers, batch_first=True, dropout=dropout)
-        self.fc = nn.Linear(hidden_dim, output_dim)
+        self.lstm_layers = nn.ModuleList()
+        input_dim = embedding_dim
+        for hidden_dim in hidden_dims:
+            self.lstm_layers.append(nn.LSTM(input_size=input_dim, hidden_size=hidden_dim, num_layers=1, batch_first=True, dropout=0.0 if len(self.lstm_layers) == 0 else dropout))
+            input_dim = hidden_dim
+        self.fc = nn.Linear(hidden_dims[-1], output_dim)
         self.softmax = nn.Softmax(dim=1)
     
     def forward(self, x):
-        lstm_out, _ = self.lstm(x)
-        last_out = lstm_out[:, -1, :]
+        for lstm in self.lstm_layers:
+            x, _ = lstm(x)
+        last_out = x[:, -1, :]
         out = self.fc(last_out)
         return self.softmax(out)
 
 # Training Function
-def train_model(model, train_loader, val_loader, num_epochs=20, learning_rate=0.001):
+def train_model(model, train_loader, val_loader, num_epochs=50, learning_rate=0.001):
     criterion = nn.CrossEntropyLoss()
     optimizer = optim.Adam(model.parameters(), lr=learning_rate)
     best_val_loss = float('inf')
@@ -57,6 +62,7 @@ def train_model(model, train_loader, val_loader, num_epochs=20, learning_rate=0.
         correct, total = 0, 0
         
         for inputs, labels in train_loader:
+            inputs, labels = inputs.to(device), labels.to(device)
             optimizer.zero_grad()
             outputs = model(inputs)
             loss = criterion(outputs, labels)
@@ -85,6 +91,7 @@ def evaluate_model(model, val_loader, criterion):
     
     with torch.no_grad():
         for inputs, labels in val_loader:
+            inputs, labels = inputs.to(device), labels.to(device)
             outputs = model(inputs)
             loss = criterion(outputs, labels)
             val_loss += loss.item()
@@ -95,16 +102,19 @@ def evaluate_model(model, val_loader, criterion):
     
     return val_loss / len(val_loader), correct / total
 
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+print(f"{device.type} device is in use")
+
 # Example usage (assuming data is available)
 df = pd.read_csv('/home/userfs/d/ds1855/Desktop/project/LSTM/cefr_leveled_texts.csv')
-prompts = df["text"].tolist()
+text = df["text"].tolist()
 labels = df["label"].tolist()
 label_encoder = LabelEncoder()
 labels = label_encoder.fit_transform(labels)
 word2vec_model = KeyedVectors.load_word2vec_format('/home/userfs/d/ds1855/Desktop/project/Word2Vec/GoogleNews-vectors-negative300.bin.gz', binary=True)
-dataset = SpeechDataset(prompts, labels, word2vec_model)
+dataset = SpeechDataset(text, labels, word2vec_model)
 train_loader = DataLoader(dataset, batch_size=32, shuffle=True)
 val_loader = DataLoader(dataset, batch_size=32, shuffle=False)
 
-model = LSTMModel()
+model = LSTMModel().to(device)
 train_model(model, train_loader, val_loader)
