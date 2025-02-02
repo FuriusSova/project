@@ -33,27 +33,27 @@ class SpeechDataset(Dataset):
 
 # LSTM Model
 class LSTMModel(nn.Module):
-    def __init__(self, embedding_dim=300, hidden_dims=[75, 25, 25, 20, 6], output_dim=6, dropout=0.5):
+    def __init__(self, embedding_dim=300, hidden_dims=[75, 25, 25, 20, 6], output_dim=6, dropout=0.2):
         super(LSTMModel, self).__init__()
         self.lstm_layers = nn.ModuleList()
         input_dim = embedding_dim
         for hidden_dim in hidden_dims:
-            self.lstm_layers.append(nn.LSTM(input_size=input_dim, hidden_size=hidden_dim, num_layers=1, batch_first=True, dropout=0.0 if len(self.lstm_layers) == 0 else dropout))
+            self.lstm_layers.append(nn.LSTM(input_size=input_dim, hidden_size=hidden_dim, num_layers=1, batch_first=True, dropout=0.0))
             input_dim = hidden_dim
+        self.dropout = nn.Dropout(p=dropout)
         self.fc = nn.Linear(hidden_dims[-1], output_dim)
         self.softmax = nn.Softmax(dim=1)
     
     def forward(self, x):
         for lstm in self.lstm_layers:
             x, _ = lstm(x)
+            x = self.dropout(x)
         last_out = x[:, -1, :]
         out = self.fc(last_out)
         return self.softmax(out)
 
 # Training Function
-def train_model(model, train_loader, val_loader, num_epochs=50, learning_rate=0.001):
-    criterion = nn.CrossEntropyLoss()
-    optimizer = optim.Adam(model.parameters(), lr=learning_rate)
+def train_model(model, train_loader, val_loader, optimizer, criterion, num_epochs=50):
     best_val_loss = float('inf')
     
     for epoch in range(num_epochs):
@@ -67,6 +67,7 @@ def train_model(model, train_loader, val_loader, num_epochs=50, learning_rate=0.
             outputs = model(inputs)
             loss = criterion(outputs, labels)
             loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=5)
             optimizer.step()
             
             train_loss += loss.item()
@@ -76,6 +77,7 @@ def train_model(model, train_loader, val_loader, num_epochs=50, learning_rate=0.
         
         train_acc = correct / total
         val_loss, val_acc = evaluate_model(model, val_loader, criterion)
+        # scheduler.step(val_loss)
         
         print(f"Epoch {epoch+1}/{num_epochs} - Train Loss: {train_loss/len(train_loader):.4f}, Train Acc: {train_acc:.4f}, Val Loss: {val_loss:.4f}, Val Acc: {val_acc:.4f}")
         
@@ -117,4 +119,7 @@ train_loader = DataLoader(dataset, batch_size=32, shuffle=True)
 val_loader = DataLoader(dataset, batch_size=32, shuffle=False)
 
 model = LSTMModel().to(device)
-train_model(model, train_loader, val_loader)
+criterion = nn.CrossEntropyLoss()
+optimizer = optim.Adam(model.parameters(), lr=0.001)
+# scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='min', factor=0.5, patience=3, verbose=True)
+train_model(model, train_loader, val_loader, optimizer, criterion)
