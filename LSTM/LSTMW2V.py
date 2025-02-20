@@ -8,7 +8,7 @@ from gensim.models import KeyedVectors
 from sklearn.preprocessing import LabelEncoder
 
 # Custom dataset class
-class SpeechDataset(Dataset):
+class CefrDataset(Dataset):
     def __init__(self, text, labels, word2vec_model, max_len=161):
         self.text = text
         self.labels = labels
@@ -108,13 +108,13 @@ device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 print(f"{device.type} device is in use")
 
 # Example usage (assuming data is available)
-df = pd.read_csv('/home/userfs/d/ds1855/Desktop/project/LSTM/cefr_leveled_texts.csv')
+df = pd.read_csv('/home/userfs/d/ds1855/Desktop/project/Dataset/cefr_leveled_texts.csv')
 text = df["text"].tolist()
 labels = df["label"].tolist()
 label_encoder = LabelEncoder()
 labels = label_encoder.fit_transform(labels)
 word2vec_model = KeyedVectors.load_word2vec_format('/home/userfs/d/ds1855/Desktop/project/Word2Vec/GoogleNews-vectors-negative300.bin.gz', binary=True)
-dataset = SpeechDataset(text, labels, word2vec_model)
+dataset = CefrDataset(text, labels, word2vec_model)
 train_loader = DataLoader(dataset, batch_size=32, shuffle=True)
 val_loader = DataLoader(dataset, batch_size=32, shuffle=False)
 

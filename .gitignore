@@ -4,3 +4,5 @@ GoogleNews-vectors-negative300.bin.gz
 help.py
 SimpleLSTM.py
 Notes.txt
+results/*
+cefr_bert_model
