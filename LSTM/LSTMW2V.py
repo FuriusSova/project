@@ -6,10 +6,14 @@ from torch.utils.data import DataLoader, Dataset
 import numpy as np
 from gensim.models import KeyedVectors
 from sklearn.preprocessing import LabelEncoder
+from sklearn.metrics import confusion_matrix, roc_curve, roc_auc_score, precision_score, recall_score, f1_score, classification_report, ConfusionMatrixDisplay
+import matplotlib.pyplot as plt
+import torch.nn.utils.rnn as rnn_utils
+from torch.optim.lr_scheduler import ReduceLROnPlateau
 
 # Custom dataset class
 class CefrDataset(Dataset):
-    def __init__(self, text, labels, word2vec_model, max_len=161):
+    def __init__(self, text, labels, word2vec_model, max_len=562):
         self.text = text
         self.labels = labels
         self.word2vec = word2vec_model
@@ -29,7 +33,8 @@ class CefrDataset(Dataset):
 
     def __getitem__(self, idx):
         prompt_emb = self.embed_sentence(self.text[idx])
-        return torch.tensor(prompt_emb, dtype=torch.float32), torch.tensor(self.labels[idx], dtype=torch.long)
+        length = min(len(self.text[idx].split()), self.max_len)
+        return torch.tensor(prompt_emb, dtype=torch.float32), torch.tensor(self.labels[idx], dtype=torch.long), length
 
 # LSTM Model
 class LSTMModel(nn.Module):
@@ -44,16 +49,29 @@ class LSTMModel(nn.Module):
         self.fc = nn.Linear(hidden_dims[-1], output_dim)
         self.softmax = nn.Softmax(dim=1)
     
-    def forward(self, x):
+    def forward(self, x, lengths):
+        # Pack the padded sequence
+        lengths = lengths.cpu()  # Ensure lengths are on CPU
+        x_packed = rnn_utils.pack_padded_sequence(x, lengths, batch_first=True, enforce_sorted=False)
+        
         for lstm in self.lstm_layers:
-            x, _ = lstm(x)
-            x = self.dropout(x)
-        last_out = x[:, -1, :]
+            x_packed, _ = lstm(x_packed)
+        
+        # Unpack the sequence
+        x, _ = rnn_utils.pad_packed_sequence(x_packed, batch_first=True)
+        
+        # Apply dropout
+        x = self.dropout(x)
+        
+        # Get the last output for each sequence
+        idx = (lengths - 1).view(-1, 1).expand(len(lengths), x.size(2)).unsqueeze(1).to(x.device).long()  # Ensure idx is on the same device as x
+        last_out = x.gather(1, idx).squeeze(1)
+        
         out = self.fc(last_out)
         return self.softmax(out)
 
 # Training Function
-def train_model(model, train_loader, val_loader, optimizer, criterion, num_epochs=50):
+def train_model(model, train_loader, val_loader, optimizer, criterion, scheduler, num_epochs=500):
     best_val_loss = float('inf')
     
     for epoch in range(num_epochs):
@@ -61,10 +79,12 @@ def train_model(model, train_loader, val_loader, optimizer, criterion, num_epoch
         train_loss = 0
         correct, total = 0, 0
         
-        for inputs, labels in train_loader:
+        for inputs, labels, lengths in train_loader:
             inputs, labels = inputs.to(device), labels.to(device)
+            lengths = lengths.cpu().int()  # Move lengths to CPU and convert to int
+            
             optimizer.zero_grad()
-            outputs = model(inputs)
+            outputs = model(inputs, lengths)
             loss = criterion(outputs, labels)
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=5)
@@ -77,14 +97,19 @@ def train_model(model, train_loader, val_loader, optimizer, criterion, num_epoch
         
         train_acc = correct / total
         val_loss, val_acc = evaluate_model(model, val_loader, criterion)
-        # scheduler.step(val_loss)
         
-        print(f"Epoch {epoch+1}/{num_epochs} - Train Loss: {train_loss/len(train_loader):.4f}, Train Acc: {train_acc:.4f}, Val Loss: {val_loss:.4f}, Val Acc: {val_acc:.4f}")
+        # Log the learning rate
+        current_lr = scheduler.get_last_lr()[0]
+        
+        print(f"Epoch {epoch+1}/{num_epochs} - Train Loss: {train_loss/len(train_loader):.4f}, Train Acc: {train_acc:.4f}, Val Loss: {val_loss:.4f}, Val Acc: {val_acc:.4f}, Learning Rate: {current_lr:.6f}")
+        
+        # Update the scheduler
+        scheduler.step(val_loss)
         
         if val_loss < best_val_loss:
             best_val_loss = val_loss
-            # torch.save(model.state_dict(), "best_model.pth")
-            # print("Model saved!")
+            torch.save(model.state_dict(), "/home/userfs/d/ds1855/Desktop/project/LSTM/lstm_trained.pth")
+            print("Model saved!")
 
 # Evaluation Function
 def evaluate_model(model, val_loader, criterion):
@@ -92,9 +117,11 @@ def evaluate_model(model, val_loader, criterion):
     val_loss, correct, total = 0, 0, 0
     
     with torch.no_grad():
-        for inputs, labels in val_loader:
+        for inputs, labels, lengths in val_loader:
             inputs, labels = inputs.to(device), labels.to(device)
-            outputs = model(inputs)
+            lengths = lengths.cpu().int()  # Move lengths to CPU and convert to int
+            
+            outputs = model(inputs, lengths)
             loss = criterion(outputs, labels)
             val_loss += loss.item()
             
@@ -104,22 +131,111 @@ def evaluate_model(model, val_loader, criterion):
     
     return val_loss / len(val_loader), correct / total
 
+# Test Function
+def test_model(model, test_loader, criterion, class_names):
+    model.load_state_dict(torch.load("/home/userfs/d/ds1855/Desktop/project/LSTM/lstm_trained.pth"))
+    model.eval()
+    test_loss, correct, total = 0, 0, 0
+    all_labels = []
+    all_predictions = []
+    all_probabilities = []
+    
+    with torch.no_grad():
+        for inputs, labels, lengths in test_loader:
+            inputs, labels = inputs.to(device), labels.to(device)
+            lengths = lengths.cpu().int()  # Move lengths to CPU and convert to int
+            
+            outputs = model(inputs, lengths)
+            loss = criterion(outputs, labels)
+            test_loss += loss.item()
+            
+            predictions = torch.argmax(outputs, dim=1)
+            correct += (predictions == labels).sum().item()
+            total += labels.size(0)
+            
+            all_labels.extend(labels.cpu().numpy())
+            all_predictions.extend(predictions.cpu().numpy())
+            all_probabilities.extend(outputs.cpu().numpy())
+    
+    test_loss /= len(test_loader)
+    test_acc = correct / total
+    
+    # Calculate additional metrics
+    cm = confusion_matrix(all_labels, all_predictions, labels=np.arange(len(class_names)))
+    precision = precision_score(all_labels, all_predictions, average='weighted', zero_division=0)
+    recall = recall_score(all_labels, all_predictions, average='weighted')
+    f1 = f1_score(all_labels, all_predictions, average='weighted')
+    
+    print(f"Confusion Matrix:\n{cm}")
+    print(f"Precision: {precision:.4f}")
+    print(f"Recall: {recall:.4f}")
+    print(f"F1 Score: {f1:.4f}")
+
+    # Print classification report
+    print("\nClassification Report:")
+    print(classification_report(all_labels, all_predictions, target_names=class_names, zero_division=0))
+
+    # Display confusion matrix with class names
+    disp = ConfusionMatrixDisplay(confusion_matrix=cm, display_labels=class_names)
+    disp.plot(cmap=plt.cm.Blues)
+    plt.title('Confusion Matrix')
+    plt.savefig("/home/userfs/d/ds1855/Desktop/project/LSTM/confusion_matrix.png")
+    plt.close()
+
+    # ROC Curve and AUC
+    fpr = dict()
+    tpr = dict()
+    roc_auc = dict()
+    for i in range(model.fc.out_features):
+        fpr[i], tpr[i], _ = roc_curve(np.array(all_labels) == i, np.array(all_probabilities)[:, i])
+        roc_auc[i] = roc_auc_score(np.array(all_labels) == i, np.array(all_probabilities)[:, i])
+    
+    # Plot ROC curve for each class
+    plt.figure()
+    for i in range(model.fc.out_features):
+        fpr_interp = np.linspace(0, 1, 100)
+        tpr_interp = np.interp(fpr_interp, fpr[i], tpr[i])
+        plt.plot(fpr_interp, tpr_interp, lw=2, label=f'ROC curve of class {i} (area = {roc_auc[i]:.2f})')
+    plt.plot([0, 1], [0, 1], color='navy', lw=2, linestyle='--')
+    plt.xlim([0.0, 1.0])
+    plt.ylim([0.0, 1.05])
+    plt.xlabel('False Positive Rate')
+    plt.ylabel('True Positive Rate')
+    plt.title('Receiver Operating Characteristic')
+    plt.legend(loc="lower right")
+
+    # Save the plot to a file
+    plt.savefig("/home/userfs/d/ds1855/Desktop/project/LSTM/roc_curve.png")
+    plt.close()
+    
+    return test_loss, test_acc
+
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 print(f"{device.type} device is in use")
 
 # Example usage (assuming data is available)
 df = pd.read_csv('/home/userfs/d/ds1855/Desktop/project/Dataset/cefr_leveled_texts.csv')
+df = df.dropna()
 text = df["text"].tolist()
 labels = df["label"].tolist()
 label_encoder = LabelEncoder()
 labels = label_encoder.fit_transform(labels)
+class_names = label_encoder.classes_
 word2vec_model = KeyedVectors.load_word2vec_format('/home/userfs/d/ds1855/Desktop/project/Word2Vec/GoogleNews-vectors-negative300.bin.gz', binary=True)
 dataset = CefrDataset(text, labels, word2vec_model)
-train_loader = DataLoader(dataset, batch_size=32, shuffle=True)
-val_loader = DataLoader(dataset, batch_size=32, shuffle=False)
+train_size = int(0.8 * len(dataset))
+val_size = int(0.1 * len(dataset))
+test_size = len(dataset) - train_size - val_size
+train_dataset, val_dataset, test_dataset = torch.utils.data.random_split(dataset, [train_size, val_size, test_size])
+train_loader = DataLoader(train_dataset, batch_size=32, shuffle=True)
+val_loader = DataLoader(val_dataset, batch_size=32, shuffle=False)
+test_loader = DataLoader(test_dataset, batch_size=32, shuffle=False)
 
 model = LSTMModel().to(device)
 criterion = nn.CrossEntropyLoss()
 optimizer = optim.Adam(model.parameters(), lr=0.001)
-# scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='min', factor=0.5, patience=3, verbose=True)
-train_model(model, train_loader, val_loader, optimizer, criterion)
+scheduler = ReduceLROnPlateau(optimizer, mode='min', factor=0.1, patience=10)
+train_model(model, train_loader, val_loader, optimizer, criterion, scheduler)
+
+# test_loss, test_acc = test_model(model, test_loader, criterion, class_names)
+# print(f"Test Loss: {test_loss:.4f}, Test Accuracy: {test_acc:.4f}")

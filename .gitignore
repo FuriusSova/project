@@ -6,3 +6,4 @@ SimpleLSTM.py
 Notes.txt
 results/*
 cefr_bert_model
+lstm_trained.pth
