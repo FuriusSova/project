@@ -7,3 +7,4 @@ Notes.txt
 results/*
 cefr_bert_model
 lstm_trained.pth
+cnn_trained.pth
