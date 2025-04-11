@@ -8,17 +8,17 @@ import matplotlib.pyplot as plt
 
 # Define a custom dataset class
 class CEFRDataset(Dataset):
-    def __init__(self, padded_texts, labels, tokenizer, max_length=400):
-        self.padded_texts = padded_texts
+    def __init__(self, texts, labels, tokenizer, max_length=400):
+        self.texts = texts
         self.labels = labels
         self.tokenizer = tokenizer
         self.max_length = max_length
 
     def __len__(self):
-        return len(self.padded_texts)
+        return len(self.texts)
 
     def __getitem__(self, idx):
-        input_text = self.padded_texts[idx]
+        input_text = self.texts[idx]
         label = self.labels[idx]
         
         encoding = self.tokenizer(
@@ -36,11 +36,11 @@ class CEFRDataset(Dataset):
             'labels': torch.tensor(label, dtype=torch.long)
         }
 
-device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+device = torch.device("cuda:1" if torch.cuda.is_available() else "cpu")
 print(f"{device.type} device is in use")
 
 # Load dataset (assuming a CSV file with 'text' and 'label' columns)
-data_path = "/home/userfs/d/ds1855/Desktop/project/Dataset/cefr_padded_bert_dataset.csv" 
+data_path = "/home/userfs/d/ds1855/Desktop/project/Dataset/truncated_cefr_dataset.csv" 
 
 # Load dataset
 df = pd.read_csv(data_path)
@@ -51,10 +51,10 @@ label_map = {'A1': 0, 'A2': 1, 'B1': 2, 'B2': 3, 'C1': 4, 'C2': 5}
 df['label'] = df['label'].map(label_map)
 
 # Initialize BERT tokenizer
-tokenizer = BertTokenizer.from_pretrained('bert-base-uncased')
+tokenizer = BertTokenizer.from_pretrained('/home/userfs/d/ds1855/Desktop/project/BERT/bert-base-uncased')
 
 # Create dataset and dataloader
-dataset = CEFRDataset(df['padded_text'].tolist(), df['label'].tolist(), tokenizer)
+dataset = CEFRDataset(df['text'].tolist(), df['label'].tolist(), tokenizer)
 
 # Split dataset into train, validation, and test sets
 train_size = int(0.8 * len(dataset))
@@ -63,7 +63,7 @@ test_size = len(dataset) - train_size - val_size
 train_dataset, val_dataset, test_dataset = torch.utils.data.random_split(dataset, [train_size, val_size, test_size])
 
 # Load pre-trained BERT model for classification
-model = BertForSequenceClassification.from_pretrained('bert-base-uncased', num_labels=6)
+model = BertForSequenceClassification.from_pretrained('/home/userfs/d/ds1855/Desktop/project/BERT/bert-base-uncased', num_labels=6)
 model.to(device)  # Move the model to the appropriate device
 
 # Define function to compute accuracy
@@ -81,8 +81,8 @@ training_args = TrainingArguments(
     eval_strategy='epoch',
     save_strategy='no',
     num_train_epochs=10,
-    per_device_train_batch_size=32,
-    per_device_eval_batch_size=32,
+    per_device_train_batch_size=16,
+    per_device_eval_batch_size=16,
     warmup_steps=500,
     weight_decay=0.01,
     logging_steps=100,
@@ -101,7 +101,7 @@ trainer = Trainer(
 )
 
 # Define function to compute evaluation metrics
-def compute_test_metrics(model, test_dataset, batch_size=32):
+def compute_test_metrics(model, test_dataset, batch_size=16):
     test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False)
     model.eval()
     all_labels = []

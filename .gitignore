@@ -8,3 +8,5 @@ results/*
 cefr_bert_model
 lstm_trained.pth
 cnn_trained.pth
+BERT/bert-base-uncased
+*.png

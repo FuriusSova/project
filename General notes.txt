@@ -1,0 +1,1 @@
+Using trancated cefr dataset with max length 272 derived from 95 percentile caused strong overfitting problem on lstm and cnn models. Decided to make the max length value bigger by taking the weighted avarage of the max lengths of all texts from the dataset (the calculations of the weighted avarge are given in calculate_length.py).

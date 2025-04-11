@@ -25,14 +25,14 @@ def clean_text(text):
 
 # Load the dataset with explicit encoding
 try:
-    df = pd.read_csv("/home/userfs/d/ds1855/Desktop/project/BERT/processed_cefr_dataset.csv", encoding="utf-8")
+    df = pd.read_csv("/home/userfs/d/ds1855/Desktop/project/Dataset/balanced_cefr_dataset.csv", encoding="utf-8")
 except UnicodeDecodeError:
-    df = pd.read_csv("/home/userfs/d/ds1855/Desktop/project/BERT/processed_cefr_dataset.csv", encoding="ISO-8859-1")
+    df = pd.read_csv("/home/userfs/d/ds1855/Desktop/project/Dataset/balanced_cefr_dataset.csv", encoding="ISO-8859-1")
 
 # Apply the cleaning function
 df["text"] = df["text"].astype(str).apply(clean_text)
 
 # Save the cleaned dataset
-df.to_csv("/home/userfs/d/ds1855/Desktop/project/BERT/cleaned_cefr_dataset.csv", index=False, encoding="utf-8")
+df.to_csv("/home/userfs/d/ds1855/Desktop/project/Dataset/cleaned_cefr_dataset.csv", index=False, encoding="utf-8")
 
 print("Cleaning complete. Saved as cleaned_cefr_dataset.csv")

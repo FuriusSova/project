@@ -12,7 +12,7 @@ from torch.optim.lr_scheduler import ReduceLROnPlateau
 
 # Custom dataset class
 class CefrDataset(Dataset):
-    def __init__(self, text, labels, word2vec_model, max_len=562):
+    def __init__(self, text, labels, word2vec_model, max_len=532):
         self.text = text
         self.labels = labels
         self.word2vec = word2vec_model
@@ -45,7 +45,6 @@ class CNNModel(nn.Module):
         ])
         self.dropout = nn.Dropout(dropout)
         self.fc = nn.Linear(len(filter_sizes) * num_filters, output_dim)
-        self.softmax = nn.Softmax(dim=1)
 
     def forward(self, x):
         x = x.unsqueeze(1)  # Add channel dimension
@@ -53,11 +52,13 @@ class CNNModel(nn.Module):
         pooled = [torch.max(conv, dim=2)[0] for conv in conved]
         cat = self.dropout(torch.cat(pooled, dim=1))
         out = self.fc(cat)
-        return self.softmax(out)
+        return out
 
 # Training Function
-def train_model(model, train_loader, val_loader, optimizer, criterion, scheduler, num_epochs=500):
+def train_model(model, train_loader, val_loader, optimizer, criterion, scheduler, num_epochs=100):
     best_val_loss = float('inf')
+    train_losses = []  # To store training losses
+    val_losses = []    # To store validation losses
     
     for epoch in range(num_epochs):
         model.train()
@@ -80,20 +81,44 @@ def train_model(model, train_loader, val_loader, optimizer, criterion, scheduler
             total += labels.size(0)
         
         train_acc = correct / total
+        train_loss /= len(train_loader)  # Average training loss
+        train_losses.append(train_loss)  # Store training loss
+        
+        # Evaluate on validation set
         val_loss, val_acc = evaluate_model(model, val_loader, criterion)
+        val_losses.append(val_loss)  # Store validation loss
         
         # Log the learning rate
         current_lr = scheduler.get_last_lr()[0]
         
-        print(f"Epoch {epoch+1}/{num_epochs} - Train Loss: {train_loss/len(train_loader):.4f}, Train Acc: {train_acc:.4f}, Val Loss: {val_loss:.4f}, Val Acc: {val_acc:.4f}, Learning Rate: {current_lr:.6f}")
+        print(f"Epoch {epoch+1}/{num_epochs} - Train Loss: {train_loss:.4f}, Train Acc: {train_acc:.4f}, Val Loss: {val_loss:.4f}, Val Acc: {val_acc:.4f}, Learning Rate: {current_lr:.6f}")
         
         # Update the scheduler
         scheduler.step(val_loss)
         
+        # Save the best model
         if val_loss < best_val_loss:
             best_val_loss = val_loss
             torch.save(model.state_dict(), "/home/userfs/d/ds1855/Desktop/project/CNN/cnn_trained.pth")
             print("Model saved!")
+    
+    # Plot the training and validation losses
+    plot_losses(train_losses, val_losses)
+
+# Function to plot losses
+def plot_losses(train_losses, val_losses):
+    import matplotlib.pyplot as plt
+
+    plt.figure(figsize=(10, 6))
+    plt.plot(train_losses, label='Training Loss', color='blue')
+    plt.plot(val_losses, label='Validation Loss', color='orange')
+    plt.xlabel('Epochs')
+    plt.ylabel('Loss')
+    plt.title('Training and Validation Loss')
+    plt.legend()
+    plt.grid()
+    plt.savefig("/home/userfs/d/ds1855/Desktop/project/CNN/loss_plot.png")  # Save the plot
+    plt.show()
 
 # Evaluation Function
 def evaluate_model(model, val_loader, criterion):
@@ -192,13 +217,18 @@ def test_model(model, test_loader, criterion, class_names):
     
     return test_loss, test_acc
 
-device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+def get_weighted_loss(class_counts):
+    total = sum(class_counts)
+    weights = [total / (6 * c) for c in class_counts]
+    return nn.CrossEntropyLoss(weight=torch.tensor(weights))
+
+device = torch.device("cuda:1" if torch.cuda.is_available() else "cpu")
 print(f"{device.type} device is in use")
 
 # Example usage (assuming data is available)
-df = pd.read_csv('/home/userfs/d/ds1855/Desktop/project/Dataset/cefr_leveled_texts.csv')
+df = pd.read_csv('/home/userfs/d/ds1855/Desktop/project/Dataset/balanced_cefr_dataset.csv')
 df = df.dropna()
-text = df["text"].tolist()
+text = df["padded_text"].tolist()
 labels = df["label"].tolist()
 label_encoder = LabelEncoder()
 labels = label_encoder.fit_transform(labels)
@@ -215,10 +245,13 @@ val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False)
 test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False)
 
 model = CNNModel().to(device)
-criterion = nn.CrossEntropyLoss()
-optimizer = optim.Adam(model.parameters(), lr=0.001)
+# Calculate class counts
+class_counts = [sum(1 for label in labels if label == i) for i in range(len(class_names))]
+# Get the weighted loss function
+criterion = get_weighted_loss(class_counts).to(device)
+optimizer = optim.Adam(model.parameters(), lr=0.001, weight_decay=0.0001)
 scheduler = ReduceLROnPlateau(optimizer, mode='min', factor=0.1, patience=10)
-# train_model(model, train_loader, val_loader, optimizer, criterion, scheduler)
+train_model(model, train_loader, val_loader, optimizer, criterion, scheduler)
 
-test_loss, test_acc = test_model(model, test_loader, criterion, class_names)
-print(f"Test Loss: {test_loss:.4f}, Test Accuracy: {test_acc:.4f}")
+# test_loss, test_acc = test_model(model, test_loader, criterion, class_names)
+# print(f"Test Loss: {test_loss:.4f}, Test Accuracy: {test_acc:.4f}")
